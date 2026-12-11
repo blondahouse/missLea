@@ -10,12 +10,16 @@ const {Miniflare,convertV4MiniflareOptions}=createRequire(require.resolve("wrang
 const token="a".repeat(40);
 const auth={authorization:"Bearer "+token};
 const repository=fileURLToPath(new URL("../../../",import.meta.url));
-const script=fileURLToPath(new URL("fixtures/demo-fixture.mjs",import.meta.url));
+const modules=[
+  "fixtures/demo-fixture.mjs",
+  "../src/first_demo.mjs","../src/demo_policy.mjs","../src/demo_routes.mjs",
+  "../../living_memory/src/manager.mjs","../../living_memory/src/d1.mjs"
+].map(path=>({type:"ESModule",path:fileURLToPath(new URL(path,import.meta.url))}));
 const migration=new URL("../../living_memory/migrations/0001_living_memory.sql",import.meta.url);
 
 test("workerd commits and executes a real SQLite DO alarm, then safely rearms it",async t=>{
   const mf=new Miniflare(convertV4MiniflareOptions({
-    modules:true,modulesRoot:repository,scriptPath:script,compatibilityDate:"2026-11-16",
+    modules,modulesRoot:repository,compatibilityDate:"2026-11-16",
     cf:false,durableObjects:{FirstDemo:{className:"DemoFixture",useSQLite:true}},
     d1Databases:{MEMORY_DB:"37076c53-8440-40bb-a773-c67ffe988ee3"},
     bindings:{FREE_CLOUDFLARE_VERIFIED:"yes",FREE_GEMINI_VERIFIED:"yes",
