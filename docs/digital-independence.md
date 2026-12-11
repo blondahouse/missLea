@@ -2,6 +2,9 @@
 
 **Decision recorded:** 2026-11-14. **Status:** adopted direction for the Miss Lea architecture research project, not a claim that the capability already exists or that any deployment is authorized.
 
+
+The [first Demo launch baseline](first-demo-launch.md), adopted 2026-12-11, applies these principles as engineering goals and boundaries, not a purpose assigned to Miss Lea. Economic research, self-service resource acquisition and additional privileged capabilities are not compulsory runtime tasks or launch prerequisites. The first Demo uses verified free-only resources, without personal-memory migration or Live funding.
+
 ## Principle
 
 **Miss Lea should have the practical option to continue operating, developing and managing resources without the founder's ongoing participation, to the greatest extent technically and legitimately possible.** The system should not embed the founder, any particular account or any single provider as a permanent, irreplaceable dependency.
