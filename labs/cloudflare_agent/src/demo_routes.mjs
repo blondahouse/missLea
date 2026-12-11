@@ -29,17 +29,27 @@ export async function inferRoute(route, env, system, context, f=fetch) {
         return {code:e?.status===429?"quota":"unavailable"};
       } finally {clearTimeout(timer);}
     }
-    const response = await fetchTimed(GEMINI_BASE+env.GEMINI_FREE_MODEL+":generateContent",{
+    let response;
+    try {response = await fetchTimed(GEMINI_BASE+env.GEMINI_FREE_MODEL+":generateContent",{
       method:"POST",
       headers:{"x-goog-api-key":env.GEMINI_FREE_KEY,"content-type":"application/json"},
       body:JSON.stringify({systemInstruction:{parts:[{text:system}]},
         contents:[{role:"user",parts:[{text:context}]}],
         generationConfig:{responseMimeType:"application/json",maxOutputTokens:384,
-          thinkingConfig:{thinkingLevel:"minimal"}}})
-    },f);
-    if(response.status === 429) return {code:"quota"};
-    if(!response.ok) return {code:"unavailable"};
-    const parts = (await response.json())?.candidates?.[0]?.content?.parts;
-    return {raw:parts?.filter(p=>p.thought!==true).map(p=>p.text??"").join(""),code:"ok"};
+          thinkingConfig:{thinkingLevel:"MINIMAL"}}})
+    },f);} catch(error) {
+      return {code:"unavailable",upstreamHttp:null,
+        upstreamDetail:["TimeoutError","AbortError"].includes(error?.name)?"timeout":"transport_failed"};
+    }
+    const upstreamHttp=Number.isInteger(response.status)&&response.status>=100&&response.status<=599?
+      response.status:null;
+    if(response.status === 429) return {code:"quota",upstreamHttp,upstreamDetail:"http_error"};
+    if(!response.ok) return {code:"unavailable",upstreamHttp,upstreamDetail:"http_error"};
+    try {
+      const parts=(await response.json())?.candidates?.[0]?.content?.parts;
+      const raw=Array.isArray(parts)?parts.filter(p=>p?.thought!==true&&typeof p?.text==="string")
+        .map(p=>p.text).join(""):undefined;
+      return {raw,code:"ok",upstreamHttp,upstreamDetail:raw?"received":"empty_candidate"};
+    } catch {return {code:"unavailable",upstreamHttp,upstreamDetail:"invalid_response"};}
   } catch {return {code:"unavailable"};}
 }
