@@ -270,6 +270,7 @@ test("pre-start provider probes are authenticated, bounded and do not execute de
   t.mock.method(globalThis,"fetch",async(url,input)=>{
     assert.match(url,/gemini-3.5-flash-lite:generateContent$/);
     assert.match(input.body,/controlled_adapter_check/);
+    assert.equal(JSON.parse(input.body).generationConfig.thinkingConfig.thinkingLevel,"MINIMAL");
     sends++;
     return Response.json({candidates:[{content:{parts:[{text:'{"action":"sleep","minutes":15}'}]}}]});
   });
@@ -282,6 +283,8 @@ test("pre-start provider probes are authenticated, bounded and do not execute de
   const status=await h.restart().status();
   assert.equal(status.routeProbes.cloudflare.result,"pass");
   assert.equal(status.routeProbes.gemini.result,"pass");
+  assert.equal(status.routeProbes.gemini.upstreamHttp,200);
+  assert.equal(status.routeProbes.gemini.upstreamDetail,"received");
   assert.equal(status.daily.cloudflare,1);
   assert.equal(status.daily.gemini,1);
   assert.equal(h.alarm(),null);
@@ -341,4 +344,30 @@ test("restart and simultaneous alarms cannot claim two leases or reuse a sequenc
   assert.equal((await second.status()).lastOutcome,"counter_ceiling");
   assert.equal((await second.status()).mode,"blocked");
   assert.equal(h.alarm(),null);
+});
+
+test("Gemini probe persists only fixed upstream diagnostics, never response or error text",async t=>{
+  const scenarios=[
+    [()=>new Response("provider body is not disclosed",{status:400}),"unavailable",400,"http_error"],
+    [()=>new Response("provider body is not disclosed",{status:403}),"unavailable",403,"http_error"],
+    [()=>new Response("provider body is not disclosed",{status:429}),"quota",429,"http_error"],
+    [()=>new Response("provider body is not disclosed",{status:200}),"unavailable",200,"invalid_response"],
+    [()=>{throw new DOMException("private detail","TimeoutError");},"unavailable",null,"timeout"],
+    [()=>{throw new Error("private detail");},"unavailable",null,"transport_failed"]
+  ];
+  let upstream;
+  t.mock.method(globalThis,"fetch",async()=>upstream());
+  for(const [respond,expected,http,detail] of scenarios) {
+    const h=setup();
+    upstream=respond;
+    const receipt=await (await call(h.env,"/probe/gemini","POST",credentials)).json();
+    assert.equal(receipt.result,expected);
+    assert.equal(receipt.upstreamHttp,http);
+    assert.equal(receipt.upstreamDetail,detail);
+    assert.equal((await h.restart().status()).routeProbes.gemini.upstreamHttp,http);
+    assert.doesNotMatch(JSON.stringify(receipt),/private detail|not disclosed/);
+    assert.equal((await call(h.env,"/probe/gemini","POST",credentials)).status,409);
+    assert.equal(h.initial().daily.gemini,1);
+    assert.equal(h.alarm(),null);
+  }
 });

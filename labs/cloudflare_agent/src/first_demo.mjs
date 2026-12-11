@@ -147,7 +147,11 @@ export class FirstDemo extends DurableObject {
     return this.mutate((s,now)=>{
       if(s.routeProbes?.[route]?.at!==claim.at || s.mode!=="new")
         return {save:false,value:{error:"probe_lease_lost"}};
-      s.routeProbes[route]={...claim,result,completedAt:now};
+      const upstreamHttp=Number.isInteger(probe.upstreamHttp)&&probe.upstreamHttp>=100&&
+        probe.upstreamHttp<=599?probe.upstreamHttp:null;
+      const upstreamDetail=["timeout","transport_failed","http_error","received","empty_candidate",
+        "invalid_response"].includes(probe.upstreamDetail)?probe.upstreamDetail:null;
+      s.routeProbes[route]={...claim,result,completedAt:now,upstreamHttp,upstreamDetail};
       return {value:{route,...s.routeProbes[route]}};
     });
   }
