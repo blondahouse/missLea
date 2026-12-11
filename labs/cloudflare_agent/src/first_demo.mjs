@@ -82,11 +82,11 @@ function configured(env) {
 }
 
 export class FirstDemo extends DurableObject {
-  async mutate(callback) {
+  async mutate(callback,{checkAlarm=false}={}) {
     return this.ctx.storage.transaction(async t=>{
       const now=Date.now();
       const s=rollDay(await t.get(KEY)??initialState(now),now);
-      const result=callback(s,now);
+      const result=callback(s,now,checkAlarm?await t.getAlarm():null);
       if(result.alarm==="clear") await t.deleteAlarm();
       else if(Number.isFinite(result.alarm)) await t.setAlarm(result.alarm);
       if(result.save!==false) await t.put(KEY,s);
@@ -103,21 +103,50 @@ export class FirstDemo extends DurableObject {
     if(!["pause","stop","start","resume"].includes(command)) return {error:"unknown_command"};
     if(!["pause","stop"].includes(command) && !configured(this.env))
       return {error:"configured_free_routes_and_bindings_required"};
-    return this.mutate((s,now)=>{
+    return this.mutate((s,now,physicalAlarm)=>{
       if(s.mode==="stopped") return {save:false,value:{error:"stopped"}};
       if(command==="pause"||command==="stop"){
         if(s.pending) outcome(s,"interrupted_no_replay");
         s.pending=null;s.queue=[];s.nextAt=null;s.mode=command==="pause"?"paused":"stopped";
         return {alarm:"clear",value:{mode:s.mode}};
       }
+      if(s.mode==="new" && Object.values(s.routeProbes??{}).some(p=>p.result==="in_flight"&&p.at+LEASE>now))
+        return {save:false,value:{error:"probe_in_flight"}};
       if(command==="start"&&s.mode!=="new") return {save:false,value:{error:"already_started"}};
       if(command==="resume"&&s.mode==="new") return {save:false,value:{error:"not_started"}};
-      if(s.mode==="active" && s.nextAt!==null && s.nextAt>now)
+      if(s.mode==="active" && s.nextAt!==null && s.nextAt>now && physicalAlarm!==null)
         return {save:false,value:{error:"already_scheduled"}};
       if(s.pending && s.pending.expires>now) return {save:false,value:{error:"in_flight"}};
       if(s.pending){s.pending=null;outcome(s,"interrupted_no_replay");}
       s.mode="active";s.nextAt=now+MINUTE;
       return {alarm:s.nextAt,value:{mode:s.mode,nextAt:s.nextAt}};
+    },{checkAlarm:command==="resume"});
+  }
+  async routeProbe(route) {
+    if(!enabledRoutes(this.env).includes(route)) return {error:"free_route_not_configured"};
+    const claim=await this.mutate((s,now)=>{
+      if(s.mode!=="new") return {save:false,value:{error:"pre_start_only"}};
+      s.routeProbes??={};
+      if(s.routeProbes[route]?.date===s.daily.date || s.daily[route]>=MAX_ROUTE_CALLS)
+        return {save:false,value:{error:"probe_daily_ceiling"}};
+      s.daily[route]++;
+      const receipt={at:now,date:s.daily.date,result:"in_flight"};
+      s.routeProbes[route]=receipt;
+      return {value:receipt};
+    });
+    if(claim.error) return claim;
+    const probe=await inferRoute(route,this.env,SYSTEM,JSON.stringify({
+      wake:"controlled_adapter_check",event:null,retained:[],
+      fixture:"Return exactly the sleep action with 15 minutes for this controlled check."
+    }));
+    const parsed=decision(probe.raw,null,new Map());
+    const result=probe.code!=="ok"?probe.code:
+      parsed?.action==="sleep"&&parsed.minutes===15?"pass":"invalid_fixture_decision";
+    return this.mutate((s,now)=>{
+      if(s.routeProbes?.[route]?.at!==claim.at || s.mode!=="new")
+        return {save:false,value:{error:"probe_lease_lost"}};
+      s.routeProbes[route]={...claim,result,completedAt:now};
+      return {value:{route,...s.routeProbes[route]}};
     });
   }
   async enqueue(event) {
@@ -211,8 +240,14 @@ export class FirstDemo extends DurableObject {
       const recalled=await memory.recall(event?{situation:event.text,exposure:"ordinary",tokenBudget:256}
         :{exposure:"minimal",tokenBudget:256});
       const ids=new Map(recalled.records.map(r=>[r.id,r.revision]));
-      const context=JSON.stringify({wake:event?"private_message":"scheduled",
-        event:event?{text:event.text}:null,retained:recalled.records});
+      const snapshot={wake:event?"private_message":"scheduled",
+        event:event?{text:event.text}:null,retained:[...recalled.records]};
+      let context=JSON.stringify(snapshot);
+      while(new TextEncoder().encode(context).length>4096 && snapshot.retained.length) {
+        snapshot.retained.pop();
+        context=JSON.stringify(snapshot);
+      }
+      const includedIds=new Map(snapshot.retained.map(r=>[r.id,ids.get(r.id)]));
       let chosen=null,route=null,malformed=false,unavailable=false,quota=false;
       for(const candidate of enabledRoutes(this.env)) {
         if(!await this.reserve(sequence,candidate)){quota=true;continue;}
@@ -220,7 +255,7 @@ export class FirstDemo extends DurableObject {
         if(result.code==="quota") quota=true;
         else if(result.code!=="ok") unavailable=true;
         else {
-          chosen=decision(result.raw,event,ids);
+          chosen=decision(result.raw,event,includedIds);
           if(chosen){route=candidate;break;}
           malformed=true;
         }
@@ -253,14 +288,15 @@ export default {
     const method=request.method;
     if(method==="GET" && path==="/health") return json({demo:INSTANCE});
     const admin=method==="GET"&&path==="/status" || method==="POST"&&
-      ["/start","/pause","/resume","/stop"].includes(path);
+      ["/start","/pause","/resume","/stop","/probe/cloudflare","/probe/gemini"].includes(path);
     if(admin){
       const provided=request.headers.get("authorization");
       if(!provided?.startsWith("Bearer ") || !secretMatch(provided.slice(7),env.DEMO_ADMIN_TOKEN))
         return json({error:"unauthorized"},401);
       const stub=env.FirstDemo?.getByName(INSTANCE);
       if(!stub) return json({error:"binding_missing"},503);
-      const result=path==="/status"?await stub.status():await stub.control(path.slice(1));
+      const result=path==="/status"?await stub.status():path.startsWith("/probe/")?
+        await stub.routeProbe(path.slice("/probe/".length)):await stub.control(path.slice(1));
       return json(result,result.error?409:200);
     }
     if(method==="POST" && path==="/telegram"){

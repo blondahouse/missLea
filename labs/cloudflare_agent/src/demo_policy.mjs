@@ -20,7 +20,7 @@ export const dailyLimits = time => ({
 export function initialState(now) {
   return {
     version:1, mode:"new", nextAt:null, sequence:0, pending:null, queue:[], seen:[],
-    daily:dailyLimits(now), memoryWrites:0, replyAttempts:0, replies:0,
+    daily:dailyLimits(now), routeProbes:{}, memoryWrites:0, replyAttempts:0, replies:0,
     wakes:0, wakeDays:[], outcomes:{}, lastOutcome:null, lastWake:null, lastRoute:null
   };
 }
@@ -59,5 +59,5 @@ export function safeReceipt(s, physicalAlarm, now) {
   return {demo:"first-goal-free-v1",mode,status:scheduleLost?"blocked":mode,
     issue:scheduleLost?"alarm_missing_or_stale":null,lastOutcome,lastWake,lastRoute,
     wakes,wakeDays,outcomes,daily,memoryWrites,replyAttempts,replies,nextAt:s.nextAt,
-    physicalAlarm,hasInFlight:s.pending!==null,queuedEvents:s.queue.length};
+    physicalAlarm,hasInFlight:s.pending!==null,queuedEvents:s.queue.length,routeProbes:s.routeProbes??{}};
 }

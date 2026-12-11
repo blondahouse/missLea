@@ -8,7 +8,10 @@ and deploy exactly the reviewed commit through the private Trusted Operator.
 
 - Verify Cloudflare Workers, SQLite Durable Objects, D1 and Workers AI are on
   free, hard-capped plans that deny usage rather than billing excess. Verify
-  current shared usage and room for the configured budget.
+  current shared usage and room for the configured budget. The current catalog
+  lists [Gemma 4 26B](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/)
+  on the [Workers Free plan](https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/).
+  Account-wide provider limits remain authoritative.
 - Verify a dedicated Gemini API project has **no billing account** and an allowlisted
   model supports free calls for that project and region. Set a service-restricted
   key only through the existing private operator. Set GEMINI_FREE_MODEL to
@@ -34,6 +37,13 @@ and deploy exactly the reviewed commit through the private Trusted Operator.
   billing controls. If entitlements cannot be verified, do not start the Demo.
 
 ## Operator controls
+
+Before /start, use the dedicated administrator bearer token to POST both
+/probe/cloudflare and /probe/gemini and confirm each returns result=pass. These
+one-per-route-per-UTC-day checks use the actual adapters and shared call counter.
+They accept no supplied query, exchange only a fixed synthetic decision, execute
+no tool and do not start or alter the autonomous schedule. A failed/ambiguous
+probe is recorded and cannot be retried until the next UTC day.
 
 With the dedicated administrator bearer token, GET /status and POST /start,
  /pause, /resume or /stop. Start once; resume keeps counters and stored memories.

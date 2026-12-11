@@ -23,7 +23,7 @@ function setup(primary='{"action":"none"}') {
       const result=await f({
         get:async key=>structuredClone(copy.get(key)),
         put:async(key,v)=>copy.set(key,structuredClone(v)),
-        setAlarm:async value=>{time=value;},deleteAlarm:async()=>{time=null;}
+        getAlarm:async()=>time,setAlarm:async value=>{time=value;},deleteAlarm:async()=>{time=null;}
       });
       data=copy;alarm=time;
       return result;
@@ -239,4 +239,64 @@ test("fails closed on unallowlisted key model despite positive provider flag",as
   h.env.GEMINI_FREE_MODEL="gemini-model-not-allowed";
   assert.equal((await call(h.env,"/start","POST",credentials)).status,409);
   assert.equal(h.alarm(),null);
+});
+
+test("recovery rearms a missing native alarm without resetting the state",async()=>{
+  const h=setup();
+  await h.agent.control("start");
+  h.due();await h.agent.alarm();
+  await h.storage.transaction(t=>t.deleteAlarm());
+  const receipt=await h.restart().status();
+  assert.equal(receipt.status,"blocked");
+  assert.equal(receipt.issue,"alarm_missing_or_stale");
+  assert.equal((await h.restart().control("resume")).mode,"active");
+  assert.equal(h.initial().wakes,1);
+  assert.ok(h.alarm() > Date.now());
+});
+
+test("pre-start provider probes are authenticated, bounded and do not execute decisions",async t=>{
+  const h=setup();
+  let sends=0;
+  h.env.AI.run=async(_model,input)=>{
+    assert.equal(input.max_completion_tokens,384);
+    assert.match(input.messages[1].content,/controlled_adapter_check/);
+    return {choices:[{message:{content:'{"action":"sleep","minutes":15}'}}]};
+  };
+  t.mock.method(globalThis,"fetch",async(url,input)=>{
+    assert.match(url,/gemini-3.5-flash-lite:generateContent$/);
+    assert.match(input.body,/controlled_adapter_check/);
+    sends++;
+    return Response.json({candidates:[{content:{parts:[{text:'{"action":"sleep","minutes":15}'}]}}]});
+  });
+  assert.equal((await call(h.env,"/probe/cloudflare","POST")).status,401);
+  for(const route of ["cloudflare","gemini"]){
+    const called=await call(h.env,"/probe/"+route,"POST",credentials);
+    assert.equal((await called.json()).result,"pass");
+    assert.equal((await call(h.env,"/probe/"+route,"POST",credentials)).status,409);
+  }
+  const status=await h.restart().status();
+  assert.equal(status.routeProbes.cloudflare.result,"pass");
+  assert.equal(status.routeProbes.gemini.result,"pass");
+  assert.equal(status.daily.cloudflare,1);
+  assert.equal(status.daily.gemini,1);
+  assert.equal(h.alarm(),null);
+  assert.equal(sends,1);
+  await h.agent.control("start");
+  assert.equal((await call(h.env,"/probe/gemini","POST",credentials)).status,409);
+});
+
+test("agent-selected pause, owner pause and missing integration are distinct states",async()=>{
+  const agentPaused=setup('{"action":"pause"}');
+  await agentPaused.agent.control("start");agentPaused.due();
+  await agentPaused.agent.alarm();
+  assert.equal((await agentPaused.agent.status()).mode,"agent_paused");
+  assert.equal(agentPaused.alarm(),null);
+  await agentPaused.agent.control("pause");
+  assert.equal((await agentPaused.agent.status()).mode,"paused");
+  const blocked=setup();
+  await blocked.agent.control("start");blocked.due();
+  delete blocked.env.GEMINI_FREE_KEY;
+  await blocked.agent.alarm();
+  assert.equal((await blocked.agent.status()).mode,"blocked");
+  assert.equal((await blocked.agent.status()).lastOutcome,"binding_missing");
 });

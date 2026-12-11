@@ -19,11 +19,12 @@ export async function inferRoute(route, env, system, context, f=fetch) {
         const result = await Promise.race([
           env.AI.run(CF,{
             messages:[{role:"system",content:system},{role:"user",content:context}],
-            max_tokens:384,chat_template_kwargs:{enable_thinking:false}
+            max_completion_tokens:384,response_format:{type:"json_object"},
+            chat_template_kwargs:{enable_thinking:false}
           }),
           new Promise((_, reject) => {timer=setTimeout(()=>reject(Error("route_timeout")),12_000);})
         ]);
-        return {raw:result?.response,code:"ok"};
+        return {raw:result?.response??result?.choices?.[0]?.message?.content,code:"ok"};
       } catch(e) {
         return {code:e?.status===429?"quota":"unavailable"};
       } finally {clearTimeout(timer);}
