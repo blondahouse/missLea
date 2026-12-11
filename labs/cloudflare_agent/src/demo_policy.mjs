@@ -11,6 +11,9 @@ export const MAX_EVENTS = 64;
 export const MAX_QUEUE = 4;
 export const MAX_MEMORIES = 512;
 
+export const safeIncrement = n => Number.isSafeInteger(n) && n>=0 ?
+  Math.min(Number.MAX_SAFE_INTEGER,n+1) : 1;
+
 export const utcDay = time => new Date(time).toISOString().slice(0,10);
 export const nextDay = time => (Math.floor(time / DAY) + 1) * DAY;
 export const dailyLimits = time => ({
@@ -30,7 +33,7 @@ export function rollDay(state, now) {
 }
 export function outcome(state, code) {
   state.lastOutcome = code;
-  state.outcomes[code] = (state.outcomes[code] ?? 0) + 1;
+  state.outcomes[code] = safeIncrement(state.outcomes[code] ?? 0);
 }
 export function decision(raw, event, enabledContextIds) {
   if(typeof raw !== "string" || raw.length > 4096) return null;

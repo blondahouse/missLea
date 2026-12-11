@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 
 const require=createRequire(import.meta.url);
 // Use the workerd implementation coupled to the pinned Wrangler version.
-const {Miniflare}=createRequire(require.resolve("wrangler"))("miniflare");
+const {Miniflare,convertV4MiniflareOptions}=createRequire(require.resolve("wrangler"))("miniflare");
 const token="a".repeat(40);
 const auth={authorization:"Bearer "+token};
 const repository=fileURLToPath(new URL("../../../",import.meta.url));
@@ -14,7 +14,7 @@ const script=fileURLToPath(new URL("fixtures/demo-fixture.mjs",import.meta.url))
 const migration=new URL("../../living_memory/migrations/0001_living_memory.sql",import.meta.url);
 
 test("workerd commits and executes a real SQLite DO alarm, then safely rearms it",async t=>{
-  const mf=new Miniflare({
+  const mf=new Miniflare(convertV4MiniflareOptions({
     modules:true,modulesRoot:repository,scriptPath:script,compatibilityDate:"2026-11-16",
     cf:false,durableObjects:{FirstDemo:{className:"DemoFixture",useSQLite:true}},
     d1Databases:{MEMORY_DB:"37076c53-8440-40bb-a773-c67ffe988ee3"},
@@ -22,7 +22,7 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
       DEMO_ADMIN_TOKEN:token,GEMINI_FREE_MODEL:"gemini-3.5-flash-lite",GEMINI_FREE_KEY:"g".repeat(36),
       TELEGRAM_BOT_TOKEN:"123456789:"+"X".repeat(35),TELEGRAM_WEBHOOK_SECRET:"b".repeat(40),
       TELEGRAM_OWNER_ID:"42"}
-  });
+  }));
   t.after(()=>mf.dispose());
   const sql=await readFile(migration,"utf8");
   const db=await mf.getD1Database("MEMORY_DB");

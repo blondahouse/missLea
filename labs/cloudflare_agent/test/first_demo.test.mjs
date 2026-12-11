@@ -14,11 +14,12 @@ const storedKey="demo-v1-state";
 const admin="a".repeat(40);
 const webhook="b".repeat(40);
 function setup(primary='{"action":"none"}') {
-  let data=new Map(),alarm=null;
+  let data=new Map(),alarm=null,transactionTail=Promise.resolve();
   const storage={
     get:async key=>structuredClone(data.get(key)),
     getAlarm:async()=>alarm,
-    async transaction(f){
+    transaction(f){
+      const execute=async()=>{
       const copy=new Map(data);let time=alarm;
       const result=await f({
         get:async key=>structuredClone(copy.get(key)),
@@ -27,6 +28,10 @@ function setup(primary='{"action":"none"}') {
       });
       data=copy;alarm=time;
       return result;
+      };
+      const next=transactionTail.then(execute);
+      transactionTail=next.catch(()=>{});
+      return next;
     }
   };
   let calls=0;
@@ -299,4 +304,41 @@ test("agent-selected pause, owner pause and missing integration are distinct sta
   await blocked.agent.alarm();
   assert.equal((await blocked.agent.status()).mode,"blocked");
   assert.equal((await blocked.agent.status()).lastOutcome,"binding_missing");
+});
+
+test("deploy provenance returns only validated source SHA",async()=>{
+  const h=setup();
+  h.env.DEMO_SOURCE_SHA="secret-like-invalid-input";
+  assert.deepEqual(await (await call(h.env,"/health")).json(),{
+    demo:"first-goal-free-v1",sourceSha:null
+  });
+  const sha="0123456789".repeat(4);
+  h.env.DEMO_SOURCE_SHA=sha;
+  assert.equal((await (await call(h.env,"/health")).json()).sourceSha,sha);
+  assert.equal((await h.agent.status()).sourceSha,sha);
+});
+
+test("restart and simultaneous alarms cannot claim two leases or reuse a sequence",async()=>{
+  const h=setup();
+  await h.agent.control("start");h.due();
+  const first=h.agent;
+  const second=h.restart();
+  const [a,b]=await Promise.all([first.claim(),second.claim()]);
+  const claim=a??b;
+  assert.ok(claim);
+  assert.equal([a,b].filter(Boolean).length,1);
+  assert.equal(h.initial().wakes,1);
+  h.change(s=>{s.pending.expires=Date.now()-LEASE;});
+  assert.equal(await second.claim(),null);
+  assert.equal(await first.reserve(claim.sequence,"reply"),false);
+  h.due();
+  const next=await second.claim();
+  assert.equal(next.sequence,claim.sequence+1);
+  assert.equal(await first.reserve(claim.sequence,"reply"),false);
+  assert.equal(await second.finish(next.sequence,"no_action"),true);
+  h.change(s=>{s.sequence=Number.MAX_SAFE_INTEGER;});
+  h.due();assert.equal(await second.claim(),null);
+  assert.equal((await second.status()).lastOutcome,"counter_ceiling");
+  assert.equal((await second.status()).mode,"blocked");
+  assert.equal(h.alarm(),null);
 });

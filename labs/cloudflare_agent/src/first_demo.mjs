@@ -4,7 +4,7 @@ import {createMemoryManager} from "../../living_memory/src/manager.mjs";
 import {createD1MemoryStore} from "../../living_memory/src/d1.mjs";
 import {
   DAY,MINUTE,NEUTRAL_DELAY,MIN_DELAY,LEASE,MAX_WAKES,MAX_ROUTE_CALLS,MAX_EVENTS,
-  MAX_QUEUE,MAX_MEMORIES,nextDay,initialState,rollDay,outcome,decision,safeReceipt
+  MAX_QUEUE,MAX_MEMORIES,nextDay,initialState,rollDay,outcome,decision,safeReceipt,safeIncrement
 } from "./demo_policy.mjs";
 import {enabledRoutes,inferRoute,fetchTimed} from "./demo_routes.mjs";
 
@@ -13,6 +13,8 @@ const INSTANCE = "first-goal-free-v1";
 const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 const ID = /^[1-9][0-9]{0,15}$/;
 const MAX_BODY = 16_384;
+const sourceSha = env => typeof env.DEMO_SOURCE_SHA==="string" &&
+  /^[a-f0-9]{40}$/.test(env.DEMO_SOURCE_SHA) ? env.DEMO_SOURCE_SHA : null;
 const SYSTEM = [
   "Use the available context to choose at most one action. No action is valid.",
   "Return exactly one JSON object, without markdown, using one of these forms:",
@@ -97,7 +99,7 @@ export class FirstDemo extends DurableObject {
     const now=Date.now();
     const s=rollDay(await this.ctx.storage.get(KEY)??initialState(now),now);
     const alarm=await this.ctx.storage.getAlarm();
-    return safeReceipt(s,alarm,now);
+    return {...safeReceipt(s,alarm,now),sourceSha:sourceSha(this.env)};
   }
   async control(command) {
     if(!["pause","stop","start","resume"].includes(command)) return {error:"unknown_command"};
@@ -182,11 +184,15 @@ export class FirstDemo extends DurableObject {
         outcome(s,"quota_deferred");s.nextAt=nextDay(now)+MINUTE;
         return {alarm:s.nextAt,value:null};
       }
+      if(!Number.isSafeInteger(s.sequence) || s.sequence<0 || s.sequence>=Number.MAX_SAFE_INTEGER) {
+        s.mode="blocked";s.nextAt=null;outcome(s,"counter_ceiling");
+        return {alarm:"clear",value:null};
+      }
       const sequence=++s.sequence;
       s.pending={sequence,expires:now+LEASE};
       const event=s.queue.shift()??null;
       s.daily.wakes++;
-      s.wakes++;s.lastWake=now;s.nextAt=null;
+      s.wakes=safeIncrement(s.wakes);s.lastWake=now;s.nextAt=null;
       if(s.wakeDays.at(-1)!==s.daily.date) s.wakeDays=[...s.wakeDays,s.daily.date].slice(-8);
       return {alarm:s.pending.expires,value:{sequence,event}};
     });
@@ -203,7 +209,7 @@ export class FirstDemo extends DurableObject {
       } else if(category==="memory") {
         if(s.memoryWrites>=MAX_MEMORIES) return {save:false,value:false};
         s.memoryWrites++;
-      } else if(category==="reply") s.replyAttempts++;
+      } else if(category==="reply") s.replyAttempts=safeIncrement(s.replyAttempts);
       else return {save:false,value:false};
       return {value:true};
     });
@@ -212,7 +218,7 @@ export class FirstDemo extends DurableObject {
     return this.mutate((s,now)=>{
       if(!this.validLease(s,now,sequence)) return {save:false,value:false};
       s.pending=null;s.lastRoute=route;outcome(s,code);
-      if(code==="replied") s.replies++;
+      if(code==="replied") s.replies=safeIncrement(s.replies);
       if(code==="agent_pause") {
         s.mode="agent_paused";s.nextAt=null;
         return {alarm:"clear",value:true};
@@ -286,7 +292,7 @@ export default {
   async fetch(request, env) {
     const path=new URL(request.url).pathname;
     const method=request.method;
-    if(method==="GET" && path==="/health") return json({demo:INSTANCE});
+    if(method==="GET" && path==="/health") return json({demo:INSTANCE,sourceSha:sourceSha(env)});
     const admin=method==="GET"&&path==="/status" || method==="POST"&&
       ["/start","/pause","/resume","/stop","/probe/cloudflare","/probe/gemini"].includes(path);
     if(admin){
