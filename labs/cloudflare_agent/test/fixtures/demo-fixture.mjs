@@ -34,6 +34,10 @@ export class DemoFixture extends FirstDemo {
     });
     return true;
   }
+  async expediteMemoryForFixture() {
+    await this.ctx.storage.setAlarm(Date.now()+50);
+    return true;
+  }
   async removeAlarmForFixture() {
     await this.ctx.storage.deleteAlarm();
     return true;

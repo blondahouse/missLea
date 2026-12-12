@@ -7,6 +7,7 @@ import {
   MAX_QUEUE,MAX_MEMORIES,nextDay,initialState,rollDay,outcome,decision,safeReceipt,safeIncrement
 } from "./demo_policy.mjs";
 import {enabledRoutes,inferRoute,fetchTimed} from "./demo_routes.mjs";
+import {memoryCheckStep} from "./demo_memory_check.mjs";
 
 const KEY = "demo-v1-state";
 const INSTANCE = "first-goal-free-v1";
@@ -14,6 +15,9 @@ const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 const ID = /^[1-9][0-9]{0,15}$/;
 const MAX_BODY = 16_384;
 const MAX_DAILY_PROBES = 2;
+const CHECK_DELAY = 5_000;
+const COMMISSION_DELAY = 20_000;
+const COMMISSION_WAKES = 3;
 const sourceSha = env => typeof env.DEMO_SOURCE_SHA==="string" &&
   /^[a-f0-9]{40}$/.test(env.DEMO_SOURCE_SHA) ? env.DEMO_SOURCE_SHA : null;
 const SYSTEM = [
@@ -100,30 +104,73 @@ export class FirstDemo extends DurableObject {
     const now=Date.now();
     const s=rollDay(await this.ctx.storage.get(KEY)??initialState(now),now);
     const alarm=await this.ctx.storage.getAlarm();
-    return {...safeReceipt(s,alarm,now),sourceSha:sourceSha(this.env)};
+    return {...safeReceipt(s,alarm,now),sourceSha:sourceSha(this.env),
+      recentWakes:s.recentWakes??[],
+      memoryCheck:s.memoryCheck??null,commissioning:(s.commissionUntil??0)>now};
   }
   async control(command) {
-    if(!["pause","stop","start","resume"].includes(command)) return {error:"unknown_command"};
+    if(!["pause","stop","start","start-check","resume"].includes(command)) return {error:"unknown_command"};
     if(!["pause","stop"].includes(command) && !configured(this.env))
       return {error:"configured_free_routes_and_bindings_required"};
     return this.mutate((s,now,physicalAlarm)=>{
+      const starting=command==="start"||command==="start-check";
+      if(command!=="stop" && s.memoryCheck && s.memoryCheck.step!=="passed")
+        return {save:false,value:{error:"memory_check_not_clean"}};
       if(s.mode==="stopped") return {save:false,value:{error:"stopped"}};
       if(command==="pause"||command==="stop"){
+        delete s.commissionUntil;
         if(s.pending) outcome(s,"interrupted_no_replay");
         s.pending=null;s.queue=[];s.nextAt=null;s.mode=command==="pause"?"paused":"stopped";
         return {alarm:"clear",value:{mode:s.mode}};
       }
       if(s.mode==="new" && Object.values(s.routeProbes??{}).some(p=>p.result==="in_flight"&&p.at+LEASE>now))
         return {save:false,value:{error:"probe_in_flight"}};
-      if(command==="start"&&s.mode!=="new") return {save:false,value:{error:"already_started"}};
+      if(command==="start-check" && s.memoryCheck?.step!=="passed")
+        return {save:false,value:{error:"memory_check_required"}};
+      if(starting&&s.mode!=="new") return {save:false,value:{error:"already_started"}};
       if(command==="resume"&&s.mode==="new") return {save:false,value:{error:"not_started"}};
       if(s.mode==="active" && s.nextAt!==null && s.nextAt>now && physicalAlarm!==null)
         return {save:false,value:{error:"already_scheduled"}};
       if(s.pending && s.pending.expires>now) return {save:false,value:{error:"in_flight"}};
       if(s.pending){s.pending=null;outcome(s,"interrupted_no_replay");}
-      s.mode="active";s.nextAt=now+MINUTE;
+      if(command==="start-check") s.commissionUntil=now+5*MINUTE;
+      else delete s.commissionUntil;
+      s.mode="active";s.nextAt=now+(command==="start-check"?COMMISSION_DELAY:MINUTE);
       return {alarm:s.nextAt,value:{mode:s.mode,nextAt:s.nextAt}};
     },{checkAlarm:command==="resume"});
+  }
+  async startMemoryCheck() {
+    if(!configured(this.env)) return {error:"configured_free_routes_and_bindings_required"};
+    return this.mutate((s,now)=>{
+      if(s.mode!=="new") return {save:false,value:{error:"pre_start_only"}};
+      const current=s.memoryCheck;
+      if(current && !["passed","failed"].includes(current.step))
+        return {save:false,value:{error:"memory_check_in_progress"}};
+      if(s.checkDate!==s.daily.date){s.checkDate=s.daily.date;s.checkAttempts=0;}
+      if(s.checkAttempts>=4) return {save:false,value:{error:"memory_check_daily_ceiling"}};
+      s.checkAttempts++;
+      s.memoryCheck={step:"write",startedAt:now,alarms:0};
+      return {alarm:now+CHECK_DELAY,value:s.memoryCheck};
+    });
+  }
+  async runMemoryCheck() {
+    const s=await this.ctx.storage.get(KEY);
+    const check=s?.memoryCheck;
+    if(s?.mode!=="new" || !["write","revise","read","cleanup"].includes(check?.step)) return false;
+    let step;
+    try {
+      step=await memoryCheckStep(this.env.MEMORY_DB,check.step);
+    } catch {
+      step="failed";
+    }
+    await this.mutate((current,now)=>{
+      if(current.mode!=="new" || current.memoryCheck?.startedAt!==check.startedAt ||
+          current.memoryCheck?.step!==check.step) return {save:false,value:null};
+      current.memoryCheck={...check,step,alarms:check.alarms+1};
+      const done=step==="passed"||step==="failed";
+      return {alarm:done?"clear":now+CHECK_DELAY,value:null};
+    });
+    return true;
   }
   async routeProbe(route) {
     if(!enabledRoutes(this.env).includes(route)) return {error:"free_route_not_configured"};
@@ -194,6 +241,7 @@ export class FirstDemo extends DurableObject {
       }
       if(s.nextAt!==null && s.nextAt>now) return {alarm:s.nextAt,save:false,value:null};
       if(s.daily.wakes>=MAX_WAKES) {
+        delete s.commissionUntil;
         outcome(s,"quota_deferred");s.nextAt=nextDay(now)+MINUTE;
         return {alarm:s.nextAt,value:null};
       }
@@ -231,20 +279,28 @@ export class FirstDemo extends DurableObject {
     return this.mutate((s,now)=>{
       if(!this.validLease(s,now,sequence)) return {save:false,value:false};
       s.pending=null;s.lastRoute=route;outcome(s,code);
+      s.recentWakes=[...(s.recentWakes??[]),{wake:s.wakes,at:s.lastWake,code,route}].slice(-8);
       if(code==="replied") s.replies=safeIncrement(s.replies);
       if(code==="agent_pause") {
+        delete s.commissionUntil;
         s.mode="agent_paused";s.nextAt=null;
         return {alarm:"clear",value:true};
       }
       if(code==="binding_missing"){
+        delete s.commissionUntil;
         s.mode="blocked";s.nextAt=null;
         return {alarm:"clear",value:true};
       }
-      s.nextAt=code==="quota_deferred"?nextDay(now)+MINUTE:now+delay;
+      const commissioning=(s.commissionUntil??0)>now && s.wakes<COMMISSION_WAKES;
+      if(!commissioning || code==="self_scheduled" || code==="quota_deferred") delete s.commissionUntil;
+      const neutral=commissioning && (code==="no_action" || code==="remembered" ||
+        code==="revised" || code==="replied");
+      s.nextAt=code==="quota_deferred"?nextDay(now)+MINUTE:now+(neutral?COMMISSION_DELAY:delay);
       return {alarm:s.nextAt,value:true};
     });
   }
   async alarm() {
+    if(await this.runMemoryCheck()) return;
     const job=await this.claim();
     if(!job) return;
     const {sequence,event}=job;
@@ -307,14 +363,16 @@ export default {
     const method=request.method;
     if(method==="GET" && path==="/health") return json({demo:INSTANCE,sourceSha:sourceSha(env)});
     const admin=method==="GET"&&path==="/status" || method==="POST"&&
-      ["/start","/pause","/resume","/stop","/probe/cloudflare","/probe/gemini"].includes(path);
+      ["/start","/start-check","/check-memory","/pause","/resume","/stop",
+        "/probe/cloudflare","/probe/gemini"].includes(path);
     if(admin){
       const provided=request.headers.get("authorization");
       if(!provided?.startsWith("Bearer ") || !secretMatch(provided.slice(7),env.DEMO_ADMIN_TOKEN))
         return json({error:"unauthorized"},401);
       const stub=env.FirstDemo?.getByName(INSTANCE);
       if(!stub) return json({error:"binding_missing"},503);
-      const result=path==="/status"?await stub.status():path.startsWith("/probe/")?
+      const result=path==="/status"?await stub.status():path==="/check-memory"?
+        await stub.startMemoryCheck():path.startsWith("/probe/")?
         await stub.routeProbe(path.slice("/probe/".length)):await stub.control(path.slice(1));
       return json(result,result.error?409:200);
     }
