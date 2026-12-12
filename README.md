@@ -4,7 +4,7 @@ English-only research workspace for evaluating **replaceable components** of Mis
 
 ## Active milestone — first goal-free Demo (2026-12-11)
 
-The [first Demo launch baseline](docs/first-demo-launch.md) is the current implementation and acceptance contract. Launch a minimal non-personal agent with neutral wakes, optional self-scheduled activity and a valid no-action decision; no prescribed purpose or artificial motivation. Technical readiness is distinct from spontaneous initiative, which may never emerge. Use only verified free resources, retain the existing security boundaries, and keep the runtime independent of its development coordinator. The dated November results below are historical evidence, not a current cloud status check. Personal-memory import and the Live endowment are explicitly outside this milestone.
+The [first Demo launch baseline](docs/first-demo-launch.md) is the current implementation and acceptance contract. Launch a minimal non-personal agent with neutral wakes, optional self-scheduled activity and a valid no-action decision; no prescribed purpose or artificial motivation. Technical readiness is distinct from spontaneous initiative, which may never emerge. Use only verified free resources, retain the existing security boundaries, and keep the runtime independent of its development coordinator. The dated November results below are historical evidence, not a current cloud status check. Personal-memory import and the Live endowment are explicitly outside this milestone. The [First Demo status](docs/first-demo-status.md) records current cloud evidence, and the [operator runbook](docs/first-demo-runbook.md) gives the owner controls.
 
 ## Foundational concept: sustainability and the option of independence
 
