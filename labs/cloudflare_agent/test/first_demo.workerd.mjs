@@ -12,7 +12,7 @@ const auth={authorization:"Bearer "+token};
 const repository=fileURLToPath(new URL("../../../",import.meta.url));
 const modules=[
   "fixtures/demo-fixture.mjs",
-  "../src/first_demo.mjs","../src/demo_policy.mjs","../src/demo_routes.mjs",
+  "../src/first_demo.mjs","../src/demo_policy.mjs","../src/demo_routes.mjs","../src/demo_memory_check.mjs",
   "../../living_memory/src/manager.mjs","../../living_memory/src/d1.mjs"
 ].map(path=>({type:"ESModule",path:fileURLToPath(new URL(path,import.meta.url))}));
 const migration=new URL("../../living_memory/migrations/0001_living_memory.sql",import.meta.url);
@@ -71,7 +71,25 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
   assert.deepEqual((await status()).routeProbes.cloudflare,passed);
   assert.equal((await status()).physicalAlarm,null);
 
-  const started=await req("/start","POST");
+  assert.equal((await req("/start-check","POST")).status,409);
+  assert.equal((await req("/check-memory","POST")).status,200);
+  assert.equal((await req("/check-memory","POST")).status,409);
+  assert.equal((await req("/start","POST")).status,409);
+  let checked;
+  let priorStep;
+  for(let attempt=0;attempt<120;attempt++){
+    checked=await status();
+    if(["passed","failed"].includes(checked.memoryCheck.step)) break;
+    if(checked.memoryCheck.step!==priorStep) await object.expediteMemoryForFixture();
+    priorStep=checked.memoryCheck.step;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.equal(checked.memoryCheck.step,"passed");
+  assert.equal(checked.memoryCheck.alarms,4);
+  assert.equal(checked.physicalAlarm,null);
+  assert.equal(checked.wakes,0);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM living_memory").first()).n,0);
+  const started=await req("/start-check","POST");
   assert.equal(started.status,200,await started.clone().text());
   assert.equal((await req("/probe/gemini","POST")).status,409);
   assert.ok((await status()).physicalAlarm>Date.now());
@@ -84,10 +102,22 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   assert.equal(sawWake,true,"native workerd alarm didn't complete");
+  await object.expediteForFixture();
+  for(let attempt=0;attempt<50 && (await status()).recentWakes.length<2;attempt++)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal((await status()).recentWakes.length,2);
+  assert.equal((await status()).commissioning,true);
+  await object.expediteForFixture();
+  for(let attempt=0;attempt<50 && (await status()).recentWakes.length<3;attempt++)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  const steady=await status();
+  assert.equal(steady.recentWakes.length,3);
+  assert.equal(steady.commissioning,false);
+  assert.ok(steady.nextAt-Date.now()>110*60_000);
   await object.removeAlarmForFixture();
   assert.equal((await status()).issue,"alarm_missing_or_stale");
   assert.equal((await req("/resume","POST")).status,200);
-  assert.equal((await status()).wakes,1);
+  assert.equal((await status()).wakes,3);
   assert.ok((await status()).physicalAlarm>Date.now());
   assert.equal((await req("/pause","POST")).status,200);
   assert.equal((await status()).physicalAlarm,null);

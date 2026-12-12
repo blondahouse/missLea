@@ -1,4 +1,4 @@
-# First autonomous Demo — launch baseline
+# First autonomous Demo â€” launch baseline
 
 **Decision date:** 2026-12-11. **Status:** adopted technical launch baseline; implementation and live acceptance remain open.
 
@@ -28,7 +28,7 @@ Retain working components unless concrete evidence warrants a reversible change.
 
 A fixed synthetic total-wake limit is lab scaffolding rather than the long-term scheduler policy. Replace it for the new Demo with renewable bounded resource limits and owner-controlled suspension; no unbounded retry or inference loops. Existing test/legacy instances and permissions must remain protected.
 
-Acceptance requires live receipts, not just source code, deployment success, a scheduled future alarm or a green synthetic test. Observe the new Demo across multiple real native wake opportunities and a UTC day boundary. Demonstrate recovery, quota deferral, no-action and routing in controlled tests and verify the relevant live integration without forcing the free-running agent to perform a substantive task. Report actual usage and unresolved limitations; never claim provider independence, perpetual free service, or general recovery beyond the evidence.
+Acceptance requires live receipts, not just source code, deployment success, a scheduled future alarm or a green synthetic test. Observe the new Demo through multiple consecutive real native wakes. Verify UTC day rollover with a controlled clock and the same quota policy, without advancing the cloud clock or resetting actual consumption. Demonstrate recovery, quota deferral, no-action and routing in controlled tests and verify the relevant live integration without forcing the free-running agent to perform a substantive task. Report actual usage and unresolved limitations; never claim provider independence, perpetual free service, or general recovery beyond the evidence.
 
 ## Out of scope
 
