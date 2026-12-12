@@ -42,6 +42,7 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
   assert.ok((await status()).physicalAlarm>Date.now());
   const namespace=await mf.getDurableObjectNamespace("FirstDemo");
   const object=namespace.get(namespace.idFromName("first-goal-free-v1"));
+  assert.deepEqual(JSON.parse(await object.transportForFixture()),{oldModeRejected:true,code:200,text:"fixture-ok"});
   await object.expediteForFixture();
   let sawWake=false;
   for(let attempt=0;attempt<50;attempt++){

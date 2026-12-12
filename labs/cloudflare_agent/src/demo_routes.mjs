@@ -8,7 +8,9 @@ export const enabledRoutes = env => [
     env.GEMINI_FREE_KEY.length >= 24 && GEMINI_MODELS.has(env.GEMINI_FREE_MODEL) ? ["gemini"] : [])
 ];
 export async function fetchTimed(url, init, f=fetch) {
-  return f(url,{...init,redirect:"error",signal:AbortSignal.timeout(12_000)});
+  // Older Workers compatibility dates reject "error" before dispatch. "manual"
+  // never follows redirects; both callers treat every non-2xx response as failure.
+  return f(url,{...init,redirect:"manual",signal:AbortSignal.timeout(12_000)});
 }
 export async function inferRoute(route, env, system, context, f=fetch) {
   if(!enabledRoutes(env).includes(route)) return {code:"unavailable"};

@@ -143,6 +143,7 @@ test("only owner's direct event is queued, duplicates dropped, outbound once",as
   }
   const sent=[];
   t.mock.method(globalThis,"fetch",async(url,init)=>{
+    assert.equal(init.redirect,"manual");
     sent.push({url,body:JSON.parse(init.body)});
     return Response.json({ok:true});
   });
@@ -178,7 +179,7 @@ test("invalid primary response falls back, two quota failures defer",async t=>{
   let quota=false,requests=0;
   t.mock.method(globalThis,"fetch",async(url,init)=>{
     requests++;assert.match(url,/^https:\/\/generativelanguage\.googleapis\.com\//);
-    assert.equal(init.redirect,"error");
+    assert.equal(init.redirect,"manual");
     assert.equal(JSON.parse(init.body).generationConfig.maxOutputTokens,384);
     if(quota) return new Response(null,{status:429});
     return Response.json({candidates:[{content:{parts:[{text:'{"action":"none"}'}]}}]});
@@ -370,4 +371,29 @@ test("Gemini probe persists only fixed upstream diagnostics, never response or e
     assert.equal(h.initial().daily.gemini,1);
     assert.equal(h.alarm(),null);
   }
+});
+test("fixed Gemini and Telegram transport rejects redirects without sending a second request",async t=>{
+  const rejected=[];
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    assert.equal(init.redirect,"manual");
+    assert.equal(init.method,"POST");
+    assert.ok(init.signal instanceof AbortSignal);
+    rejected.push(new URL(url).hostname);
+    return new Response("not parsed",{status:302,headers:{location:"https://must-not-be-contacted.test/"}});
+  });
+  const probe=setup();
+  const receipt=await (await call(probe.env,"/probe/gemini","POST",credentials)).json();
+  assert.equal(receipt.result,"unavailable");
+  assert.equal(receipt.upstreamHttp,302);
+  assert.equal(receipt.upstreamDetail,"http_error");
+
+  const telegram=setup();
+  await telegram.agent.control("start");
+  const e=event(12);e.message.text="/demo-ping";
+  await call(telegram.env,"/telegram","POST",{"x-telegram-bot-api-secret-token":webhook},e);
+  telegram.due();await telegram.agent.alarm();
+  assert.equal(telegram.initial().lastOutcome,"reply_not_confirmed");
+  assert.equal(telegram.initial().replies,0);
+  assert.equal(telegram.initial().replyAttempts,1);
+  assert.deepEqual(rejected,["generativelanguage.googleapis.com","api.telegram.org"]);
 });
