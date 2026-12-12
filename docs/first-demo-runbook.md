@@ -9,7 +9,7 @@ In the private Trusted Operator repository, open **Actions → Operator — Firs
 | Operation | Effect and expected evidence |
 | --- | --- |
 | `status` | Read only. Confirm the current mode, wake count, and next native alarm. |
-| `pause` | Owner pause. Confirm `mode: paused` and no physical alarm. Stored memories remain. |
+| `pause` | Owner pause. Confirm `mode: paused` and no physical alarm. Stored memories remain. Pause clears pending Telegram events. |
 | `resume` | Resume an intentionally paused instance when the owner wants that, or re-arm a confirmed lost alarm after checking the exact source and Free capacity. Confirm `mode: active` and a future physical alarm. Do not resume a healthy instance or override the agent's own pause as a routine check. |
 | `stop` | End this instance's experiment. Confirm `mode: stopped` and no physical alarm. The app refuses to resume a stopped instance; do not use this where a pause would suffice. |
 
