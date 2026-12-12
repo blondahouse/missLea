@@ -353,6 +353,8 @@ test("Gemini probe persists only fixed upstream diagnostics, never response or e
     [()=>new Response("provider body is not disclosed",{status:403}),"unavailable",403,"http_error"],
     [()=>new Response("provider body is not disclosed",{status:429}),"quota",429,"http_error"],
     [()=>new Response("provider body is not disclosed",{status:200}),"unavailable",200,"invalid_response"],
+    [()=>Response.json({candidates:[{content:{parts:[{text:'{"action":"none"}'}]}}]}),
+      "invalid_fixture_decision",200,"received"],
     [()=>{throw new DOMException("private detail","TimeoutError");},"unavailable",null,"timeout"],
     [()=>{throw new Error("private detail");},"unavailable",null,"transport_failed"]
   ];
@@ -367,8 +369,13 @@ test("Gemini probe persists only fixed upstream diagnostics, never response or e
     assert.equal(receipt.upstreamDetail,detail);
     assert.equal((await h.restart().status()).routeProbes.gemini.upstreamHttp,http);
     assert.doesNotMatch(JSON.stringify(receipt),/private detail|not disclosed/);
+    if(http===null) {
+      const retried=await call(h.env,"/probe/gemini","POST",credentials);
+      assert.equal(retried.status,200);
+      assert.equal((await retried.json()).upstreamDetail,detail);
+    }
     assert.equal((await call(h.env,"/probe/gemini","POST",credentials)).status,409);
-    assert.equal(h.initial().daily.gemini,1);
+    assert.equal(h.initial().daily.gemini,http===null?2:1);
     assert.equal(h.alarm(),null);
   }
 });

@@ -18,7 +18,18 @@ const modules=[
 const migration=new URL("../../living_memory/migrations/0001_living_memory.sql",import.meta.url);
 
 test("workerd commits and executes a real SQLite DO alarm, then safely rearms it",async t=>{
-  const mf=new Miniflare(convertV4MiniflareOptions({
+  const entered=Promise.withResolvers();
+  const release=Promise.withResolvers();
+  let requests=0;
+  const outboundService=async request=>{
+    assert.equal(new URL(request.url).hostname,"generativelanguage.googleapis.com");
+    requests++;
+    entered.resolve();
+    await release.promise;
+    return Response.json({candidates:[{content:{parts:[{text:'{"action":"sleep","minutes":15}'}]}}]});
+  };
+  const options=convertV4MiniflareOptions({
+    outboundService,
     modules,modulesRoot:repository,compatibilityDate:"2026-11-16",
     cf:false,durableObjects:{FirstDemo:{className:"DemoFixture",useSQLite:true}},
     d1Databases:{MEMORY_DB:"37076c53-8440-40bb-a773-c67ffe988ee3"},
@@ -26,7 +37,8 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
       DEMO_ADMIN_TOKEN:token,GEMINI_FREE_MODEL:"gemini-3.5-flash-lite",GEMINI_FREE_KEY:"g".repeat(36),
       TELEGRAM_BOT_TOKEN:"123456789:"+"X".repeat(35),TELEGRAM_WEBHOOK_SECRET:"b".repeat(40),
       TELEGRAM_OWNER_ID:"42"}
-  }));
+  });
+  const mf=new Miniflare(options);
   t.after(()=>mf.dispose());
   const sql=await readFile(migration,"utf8");
   const db=await mf.getD1Database("MEMORY_DB");
@@ -37,11 +49,32 @@ test("workerd commits and executes a real SQLite DO alarm, then safely rearms it
   await db.batch(logical.map(statement=>db.prepare(statement)));
   const req=(path,method="GET")=>mf.dispatchFetch("http://demo.test"+path,{method,headers:auth});
   const status=async()=>{const r=await req("/status");assert.equal(r.status,200);return r.json();};
-  const started=await req("/start","POST");
-  assert.equal(started.status,200,await started.clone().text());
-  assert.ok((await status()).physicalAlarm>Date.now());
   const namespace=await mf.getDurableObjectNamespace("FirstDemo");
   const object=namespace.get(namespace.idFromName("first-goal-free-v1"));
+  await object.seedPreFixProbeForFixture();
+  const passed=(await status()).routeProbes.cloudflare;
+  assert.equal((await req("/probe/cloudflare","POST")).status,409);
+  const retry=req("/probe/gemini","POST");
+  try {
+    await Promise.race([entered.promise,retry.then(async response=>{
+      throw Error("Probe did not dispatch: "+await response.clone().text());
+    })]);
+    assert.equal((await status()).routeProbes.gemini.result,"in_flight");
+    assert.equal((await req("/probe/gemini","POST")).status,409);
+    assert.equal((await req("/start","POST")).status,409);
+  } finally {release.resolve();}
+  const receipt=await retry;
+  assert.equal(receipt.status,200);
+  assert.equal((await receipt.json()).result,"pass");
+  assert.equal((await req("/probe/gemini","POST")).status,409);
+  assert.equal(requests,1);
+  assert.deepEqual((await status()).routeProbes.cloudflare,passed);
+  assert.equal((await status()).physicalAlarm,null);
+
+  const started=await req("/start","POST");
+  assert.equal(started.status,200,await started.clone().text());
+  assert.equal((await req("/probe/gemini","POST")).status,409);
+  assert.ok((await status()).physicalAlarm>Date.now());
   assert.deepEqual(JSON.parse(await object.transportForFixture()),{oldModeRejected:true,code:200,text:"fixture-ok"});
   await object.expediteForFixture();
   let sawWake=false;

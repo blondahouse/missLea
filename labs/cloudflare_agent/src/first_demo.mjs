@@ -13,6 +13,7 @@ const INSTANCE = "first-goal-free-v1";
 const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 const ID = /^[1-9][0-9]{0,15}$/;
 const MAX_BODY = 16_384;
+const MAX_DAILY_PROBES = 2;
 const sourceSha = env => typeof env.DEMO_SOURCE_SHA==="string" &&
   /^[a-f0-9]{40}$/.test(env.DEMO_SOURCE_SHA) ? env.DEMO_SOURCE_SHA : null;
 const SYSTEM = [
@@ -129,7 +130,15 @@ export class FirstDemo extends DurableObject {
     const claim=await this.mutate((s,now)=>{
       if(s.mode!=="new") return {save:false,value:{error:"pre_start_only"}};
       s.routeProbes??={};
-      if(s.routeProbes[route]?.date===s.daily.date || s.daily[route]>=MAX_ROUTE_CALLS)
+      const prior=s.routeProbes[route];
+      const retryable=prior?.result==="unavailable" &&
+        Number.isFinite(prior.at) && Number.isFinite(prior.completedAt) &&
+        prior.completedAt>=prior.at && prior.completedAt<=now &&
+        prior.upstreamHttp===null &&
+        ["transport_failed","timeout"].includes(prior.upstreamDetail);
+      if(s.daily[route]>=MAX_DAILY_PROBES ||
+          (prior?.result==="in_flight" && prior.at+LEASE>now) ||
+          (prior?.date===s.daily.date && (s.daily[route]!==1 || !retryable)))
         return {save:false,value:{error:"probe_daily_ceiling"}};
       s.daily[route]++;
       const receipt={at:now,date:s.daily.date,result:"in_flight"};
