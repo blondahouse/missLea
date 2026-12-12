@@ -13,7 +13,7 @@ export class DemoFixture extends FirstDemo {
     try {await globalThis.fetch(url,{redirect:"error",signal:AbortSignal.timeout(12_000)});}
     catch(error){oldModeRejected=error instanceof TypeError;}
     const fixed=await fetchTimed(url,{method:"GET"});
-    return {oldModeRejected,code:fixed.status,text:await fixed.text()};
+    return JSON.stringify({oldModeRejected,code:fixed.status,text:await fixed.text()});
   }
   async expediteForFixture() {
     await this.mutate((state,now)=>{
