@@ -1,4 +1,4 @@
-# First autonomous Demo â€” launch baseline
+# First autonomous Demo — launch baseline
 
 **Decision date:** 2026-12-11. **Status:** adopted technical launch baseline; implementation and live acceptance remain open.
 
