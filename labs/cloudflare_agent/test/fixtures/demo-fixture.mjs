@@ -15,6 +15,18 @@ export class DemoFixture extends FirstDemo {
     const fixed=await fetchTimed(url,{method:"GET"});
     return JSON.stringify({oldModeRejected,code:fixed.status,text:await fixed.text()});
   }
+  async seedPreFixProbeForFixture() {
+    return this.mutate((state,now)=>{
+      const date=state.daily.date;
+      const cloudflare={at:now-80,date,result:"pass",completedAt:now-79,
+        upstreamHttp:null,upstreamDetail:null};
+      state.daily.cloudflare=1;
+      state.daily.gemini=1;
+      state.routeProbes={cloudflare,gemini:{at:now-60,date,result:"unavailable",
+        completedAt:now-59,upstreamHttp:null,upstreamDetail:"transport_failed"}};
+      return {value:cloudflare};
+    });
+  }
   async expediteForFixture() {
     await this.mutate((state,now)=>{
       state.nextAt=now+50;

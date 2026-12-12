@@ -18,7 +18,7 @@ In the private Trusted Operator repository, open **Actions → Operator — Firs
 ## First-time activation and verification
 
 1. Use only the reviewed dedicated Worker and pinned code, with its existing SQLite Durable Object, D1 memory, and private owner bot. Verify real Free entitlements and quotas before a release. Do not recreate or reset resources to pass verification.
-2. Run one `probe` through the private Operator. Confirm that both fixed provider receipts passed. A Worker HTTP 200 alone does not mean the upstream model passed. The live probe has a per-provider UTC daily limit; preserve its ledger.
+2. Run one `probe` through the private Operator. Confirm that both fixed provider receipts passed. A Worker HTTP 200 alone does not mean the upstream model passed. Before start, each provider may be probed once per UTC day. A completed transport failure or timeout with no upstream HTTP response allows one retry that day. A passed provider keeps its receipt when the Operator probes both providers again. The retry consumes the second slot in the existing ledger.
 3. Run `activate` once after both live passes. It checks the dedicated bot's existing webhook, sets it only if empty, and starts a native alarm. Verify `active` and the physical alarm. Neither the Operator nor the development computer drives ordinary wakes.
 4. The owner can send `/demo-ping` in the dedicated private bot chat to check both directions. Its static response tests transport, not the agent's intentions. Retain sanitized receipts for multiple native wakes across a UTC day boundary; never force a substantive action just to produce a receipt.
 
