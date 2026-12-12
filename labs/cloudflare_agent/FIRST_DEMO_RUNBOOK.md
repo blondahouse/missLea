@@ -40,7 +40,7 @@ and deploy exactly the reviewed commit through the private Trusted Operator.
 
 Before /start, use the dedicated administrator bearer token to POST both
 /probe/cloudflare and /probe/gemini and confirm each returns result=pass. These
-one-per-route-per-UTC-day checks use the actual adapters and shared call counter.
+checks use the actual adapters and the shared per-route UTC daily call counter.
 They accept no supplied query, exchange only a fixed synthetic decision, execute
 no tool and do not start or alter the autonomous schedule. A failed/ambiguous
 probe is recorded. Before start, a completed transport failure or timeout with
